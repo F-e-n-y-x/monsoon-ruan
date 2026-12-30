@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Bluetooth power control for ruan's WCN6750 (qcom,wcn6750-bt), built in.
+# slimbus/ is bt-kernel's Bluetooth audio codec (CONFIG_BTFM_SLIM).
+# The FM radio part of bt-kernel is not used.
+export CONFIG_MSM_BT_POWER := y
+KBUILD_CPPFLAGS += -DCONFIG_MSM_BT_POWER
+
+obj-y += pwr/
+obj-$(CONFIG_BTFM_SLIM) += slimbus/

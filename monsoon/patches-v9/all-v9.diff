@@ -1,0 +1,334 @@
+diff --git a/drivers/char/adsprpc.c b/drivers/char/adsprpc.c
+index d82a3db58..a8d7d0db6 100644
+--- a/drivers/char/adsprpc.c
++++ b/drivers/char/adsprpc.c
+@@ -8146,7 +8146,14 @@ static int __init fastrpc_device_init(void)
+ 	VERIFY(err, !IS_ERR(me->class));
+ 	if (err)
+ 		goto class_create_bail;
+-	me->compat = (fops.compat_ioctl == NULL) ? 0 : 1;
++	/*
++	 * This selects the DSP's 64-bit mmap/munmap methods (4 and 5), whose
++	 * argument layout matches our 64-bit structs. It used to follow
++	 * fops.compat_ioctl, which the 6.6 port dropped, so the DSP parsed the
++	 * structs with the 32-bit layout, read a page count of 0 and refused
++	 * every heap growth with AEE_EBADPARM (0x8000040e).
++	 */
++	me->compat = IS_ENABLED(CONFIG_64BIT);
+ 
+ 	/*
+ 	 * Create devices and register with sysfs
+diff --git a/drivers/input/misc/xiaomi_hall.c b/drivers/input/misc/xiaomi_hall.c
+index 2c597ddc8..9cd297320 100644
+--- a/drivers/input/misc/xiaomi_hall.c
++++ b/drivers/input/misc/xiaomi_hall.c
+@@ -18,6 +18,7 @@
+ #include <linux/of.h>
+ #include <linux/of_irq.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_wakeup.h>
+ 
+ struct xiaomi_hall_sensor {
+ 	struct input_dev *input;
+@@ -28,13 +29,32 @@ struct xiaomi_hall_sensor {
+ 	int close_irq;
+ };
+ 
++static bool hall_lid_closed;
++
++/* For the touch driver: a closed cover must not wake the tablet by touch */
++bool xiaomi_hall_lid_closed(void)
++{
++	return READ_ONCE(hall_lid_closed);
++}
++EXPORT_SYMBOL_GPL(xiaomi_hall_lid_closed);
++
++static void xiaomi_hall_report(struct xiaomi_hall_sensor *s, int closed)
++{
++	if (s->type == EV_SW && s->code == SW_LID)
++		WRITE_ONCE(hall_lid_closed, closed);
++	input_event(s->input, s->type, s->code, closed);
++	input_sync(s->input);
++}
++
+ static irqreturn_t xiaomi_hall_irq(int irq, void *data)
+ {
+ 	struct xiaomi_hall_sensor *s = data;
+ 	int closed = (irq == s->close_irq);
+ 
+-	input_event(s->input, s->type, s->code, closed);
+-	input_sync(s->input);
++	/* until user space has the switch event and holds its own wake lock */
++	pm_wakeup_event(s->input->dev.parent, 1500);
++	dev_info(s->input->dev.parent, "cover %s\n", closed ? "closed" : "open");
++	xiaomi_hall_report(s, closed);
+ 	return IRQ_HANDLED;
+ }
+ 
+@@ -89,11 +109,8 @@ static int xiaomi_hall_add(struct device *dev, struct device_node *np)
+ 		return ret;
+ 
+ 	/* The pin reads 1 (active low) while the cover is closed */
+-	if (s->pin) {
+-		input_event(s->input, s->type, s->code,
+-			    !!gpiod_get_value_cansleep(s->pin));
+-		input_sync(s->input);
+-	}
++	if (s->pin)
++		xiaomi_hall_report(s, !!gpiod_get_value_cansleep(s->pin));
+ 
+ 	ret = devm_request_threaded_irq(dev, s->open_irq, NULL, xiaomi_hall_irq,
+ 					IRQF_TRIGGER_RISING | IRQF_ONESHOT,
+@@ -106,8 +123,11 @@ static int xiaomi_hall_add(struct device *dev, struct device_node *np)
+ 	if (ret)
+ 		return ret;
+ 
+-	enable_irq_wake(s->open_irq);
+-	enable_irq_wake(s->close_irq);
++	/*
++	 * No enable_irq_wake() here: the smp2p irq chip has no set_wake, it
++	 * fails with -ENXIO. The wakeup source is the parent smp2p-adsp
++	 * device (power/wakeup, off by default, set from user space).
++	 */
+ 	dev_info(dev, "%s: type %u code %u\n", label, s->type, s->code);
+ 	return 0;
+ }
+@@ -125,7 +145,10 @@ static int xiaomi_hall_probe(struct platform_device *pdev)
+ 		}
+ 		n++;
+ 	}
+-	return n ? 0 : -ENODEV;
++	if (!n)
++		return -ENODEV;
++	device_init_wakeup(&pdev->dev, true);
++	return 0;
+ }
+ 
+ static const struct of_device_id xiaomi_hall_of_match[] = {
+diff --git a/drivers/input/touchscreen/nt36532_spi/nt36xxx.c b/drivers/input/touchscreen/nt36532_spi/nt36xxx.c
+index 80c9f2c83..90cb61ef0 100644
+--- a/drivers/input/touchscreen/nt36532_spi/nt36xxx.c
++++ b/drivers/input/touchscreen/nt36532_spi/nt36xxx.c
+@@ -174,7 +174,11 @@ const struct mtk_chip_config spi_ctrdata = {
+ };
+ #endif
+ 
+-static uint8_t bTouchIsAwake = 0;
++uint8_t bTouchIsAwake;
++#if WAKEUP_GESTURE
++static bool nvt_irq_wake;	/* touch irq armed to wake the tablet */
++extern bool xiaomi_hall_lid_closed(void);
++#endif
+ 
+ #if WAKEUP_GESTURE
+ int nvt_gesture_switch(struct input_dev *dev, unsigned int type, unsigned int code, int value)
+@@ -1502,7 +1506,14 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
+ 			break;
+ 	}
+ 
++	if (keycode > 0 && xiaomi_hall_lid_closed()) {
++		NVT_LOG("cover closed, gesture ignored\n");
++		return;
++	}
++
+ 	if (keycode > 0) {
++		/* until userspace has the key and holds its own wake lock */
++		pm_wakeup_event(&ts->client->dev, 1500);
+ 		input_report_key(ts->input_dev, keycode, 1);
+ 		input_sync(ts->input_dev);
+ 		input_report_key(ts->input_dev, keycode, 0);
+@@ -1732,6 +1743,29 @@ static int32_t nvt_ts_pen_data_checksum(uint8_t *buf, uint8_t length)
+ }
+ #endif // #if CHECK_PEN_DATA_CHECKSUM
+ 
++#if WAKEUP_GESTURE
++/* Caller holds ts->lock */
++static void nvt_enter_gesture_mode(void)
++{
++	uint8_t buf[4] = {0};
++	uint8_t enable = ts->gesture_pen & 0x02;
++
++	msleep(35);
++	buf[0] = EVENT_MAP_HOST_CMD;
++	buf[1] = 0x7B;
++	buf[2] = !!enable;
++	CTP_SPI_WRITE(ts->client, buf, 3);
++	NVT_LOG("Gesture pen on, %s pen shorthand gesture, %s pen gesture\n",
++			enable ? "Enable" : "Disable", (ts->gesture_pen & 0x02) ? "Enable" : "Disable");
++	msleep(20);
++	//---write command to enter "wakeup gesture mode"---
++	buf[0] = EVENT_MAP_HOST_CMD;
++	buf[1] = 0x13;
++	if (CTP_SPI_WRITE(ts->client, buf, 2) < 0)
++		NVT_ERR("gesture mode command failed\n");
++}
++#endif
++
+ #if NVT_TOUCH_WDT_RECOVERY
+ static uint8_t recovery_cnt = 0;
+ static uint8_t nvt_wdt_fw_recovery(uint8_t *point_data)
+@@ -1925,7 +1959,12 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ 
+ #if WAKEUP_GESTURE
+ 	if (bTouchIsAwake == 0) {
+-		pm_wakeup_event(&ts->client->dev, 5000);
++		/*
++		 * Long enough for the bus to resume and the event to be read;
++		 * a stray touch must not hold the tablet awake. A real gesture
++		 * extends it in nvt_ts_wakeup_gesture_report().
++		 */
++		pm_wakeup_event(&ts->client->dev, 600);
+ 	}
+ #endif
+ 
+@@ -1971,8 +2010,20 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ 			nvt_clear_aci_error_flag();
+ 		}
+ 		nvt_read_fw_history_all();
+-		nvt_update_firmware(nvt_tp_fw_name);
++#if WAKEUP_GESTURE
++		if (bTouchIsAwake == 0)
++			pm_wakeup_event(&ts->client->dev, 2000);
++#endif
++		ret = nvt_update_firmware(nvt_tp_fw_name);
+ 		nvt_read_fw_history_all();
++#if WAKEUP_GESTURE
++		/* ruan: fresh firmware starts in normal mode; arm the gesture again */
++		if (bTouchIsAwake == 0 && !ret &&
++		    (ts->is_gesture_mode || ts->gesture_pen)) {
++			nvt_check_fw_reset_state(RESET_STATE_REK);
++			nvt_enter_gesture_mode();
++		}
++#endif
+ 		goto XFER_ERROR;
+ 	}
+ #endif /* #if NVT_TOUCH_WDT_RECOVERY */
+@@ -4146,7 +4197,6 @@ static void nvt_ts_shutdown(struct spi_device *client)
+ static int32_t nvt_ts_suspend(struct device *dev)
+ {
+ 	uint8_t buf[4] = {0};
+-	uint8_t enable = 0;
+ #if MT_PROTOCOL_B
+ 	uint32_t i = 0;
+ #endif
+@@ -4184,21 +4234,9 @@ if (!ts->is_gesture_mode && !ts->gesture_pen) {
+ 
+ #if WAKEUP_GESTURE
+ 	if (ts->is_gesture_mode || ts->gesture_pen) {
+-		msleep(35);
+-		enable = ts->gesture_pen & 0x02;
+-		memset(buf, 0, sizeof(buf));
+-		buf[0] = EVENT_MAP_HOST_CMD;
+-		buf[1] = 0x7B;
+-		buf[2] = !!enable;
+-		CTP_SPI_WRITE(ts->client, buf, 3);
+-		NVT_LOG("Gesture pen on, %s pen shorthand gesture, %s pen gesture\n",
+-				enable ? "Enable" : "Disable", (ts->gesture_pen & 0x02) ? "Enable" : "Disable");
+-		msleep(20);
+-		//---write command to enter "wakeup gesture mode"---
+-		buf[0] = EVENT_MAP_HOST_CMD;
+-		buf[1] = 0x13;
+-		CTP_SPI_WRITE(ts->client, buf, 2);
+-		enable_irq_wake(ts->client->irq);
++		nvt_enter_gesture_mode();
++		if (!nvt_irq_wake)
++			nvt_irq_wake = !enable_irq_wake(ts->client->irq);
+ 		NVT_LOG("Enabled touch wakeup gesture\n");
+ 	} else {
+ 		//---write command to enter "deep sleep mode"---
+@@ -4270,6 +4308,13 @@ static int32_t nvt_ts_resume(struct device *dev)
+ 
+ 	NVT_LOG("start\n");
+ 
++#if WAKEUP_GESTURE
++	if (nvt_irq_wake) {
++		disable_irq_wake(ts->client->irq);
++		nvt_irq_wake = false;
++	}
++#endif
++
+ 	// please make sure display reset(RESX) sequence and mipi dsi cmds sent before this
+ #if NVT_TOUCH_SUPPORT_HW_RST
+ 	gpio_set_value(ts->reset_gpio, 1);
+@@ -4309,7 +4354,8 @@ static int32_t nvt_ts_resume(struct device *dev)
+ 
+ #if WAKEUP_GESTURE
+ 	if (ts->delay_gesture) {
+-		lct_nvt_tp_gesture_callback(!ts->is_gesture_mode);
++		/* ruan: apply what was asked for; toggling turned an "on" into "off" */
++		lct_nvt_tp_gesture_callback(ts->delay_gesture_on);
+ 		ts->delay_gesture = false;
+ 	}
+ #endif
+@@ -4371,6 +4417,7 @@ EXPORT_SYMBOL(get_lcd_reset_gpio_keep_high);
+ int lct_nvt_tp_gesture_callback(bool flag)
+ {
+ 	if (!bTouchIsAwake) {
++		ts->delay_gesture_on = flag;
+ 		ts->delay_gesture = true;
+ 		NVT_LOG("The gesture mode will be %s the next time you wakes up.\n", flag?"enabled":"disbaled");
+ 		return 0;
+diff --git a/drivers/input/touchscreen/nt36532_spi/nt36xxx.h b/drivers/input/touchscreen/nt36532_spi/nt36xxx.h
+index bcbc3b1b6..25e3f6f5c 100644
+--- a/drivers/input/touchscreen/nt36532_spi/nt36xxx.h
++++ b/drivers/input/touchscreen/nt36532_spi/nt36xxx.h
+@@ -298,6 +298,7 @@ struct nvt_ts_data {
+ 
+ #if WAKEUP_GESTURE
+ 	bool delay_gesture;
++	bool delay_gesture_on;
+ 	bool is_gesture_mode;
+ #endif
+ 	int gesture_pen;
+diff --git a/drivers/input/touchscreen/nt36532_spi/nt36xxx_fw_update.c b/drivers/input/touchscreen/nt36532_spi/nt36xxx_fw_update.c
+index 4da1e00d5..170d0e5bd 100644
+--- a/drivers/input/touchscreen/nt36532_spi/nt36xxx_fw_update.c
++++ b/drivers/input/touchscreen/nt36532_spi/nt36xxx_fw_update.c
+@@ -836,6 +836,9 @@ static int32_t nvt_download_firmware(void)
+ 	return ret;
+ }
+ 
++extern uint8_t bTouchIsAwake;
++static bool nvt_fw_loaded;
++
+ /*******************************************************
+ Description:
+ 	Novatek touchscreen update firmware main function.
+@@ -871,6 +874,7 @@ int32_t nvt_update_firmware(char *firmware_name)
+ 		goto download_fail;
+ 	}
+ 
++	nvt_fw_loaded = true;
+ 	NVT_LOG("Update firmware success! <%ld us>\n",
+ 			(long) ktime_us_delta(end, start));
+ 
+@@ -902,8 +906,28 @@ int32_t nvt_update_firmware(char *firmware_name)
+ *******************************************************/
+ void Boot_Update_Firmware(struct work_struct *work)
+ {
++	static int tries;
++	int32_t ret = -EAGAIN;
++
+ 	mutex_lock(&ts->lock);
+-	nvt_update_firmware(nvt_tp_fw_name);
++	/* A resume may have loaded it already; while asleep leave it to resume. */
++	if (nvt_fw_loaded)
++		ret = 0;
++	else if (bTouchIsAwake)
++		ret = nvt_update_firmware(nvt_tp_fw_name);
+ 	mutex_unlock(&ts->lock);
++
++	/*
++	 * Built in, this driver runs before /vendor is mounted, so the first
++	 * tries cannot find the file. Without firmware the panel stays dead
++	 * until the screen is switched off and on: ask again, up to 2 minutes.
++	 */
++	if (ret && ++tries < 240)
++		queue_delayed_work(system_unbound_wq, to_delayed_work(work),
++				   msecs_to_jiffies(500));
++	else if (ret)
++		NVT_ERR("no firmware after %d tries\n", tries);
++	else
++		NVT_LOG("boot firmware ready, retries %d\n", tries);
+ }
+ #endif /* BOOT_UPDATE_FIRMWARE */

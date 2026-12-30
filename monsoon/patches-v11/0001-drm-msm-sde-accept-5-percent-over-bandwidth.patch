@@ -1,0 +1,17 @@
+--- a/techpack/display/msm/sde/sde_core_perf.c
++++ b/techpack/display/msm/sde/sde_core_perf.c
+@@ -396,7 +396,14 @@
+ 		bw = DIV_ROUND_UP_ULL(bw_sum_of_intfs, 1000);
+ 		SDE_DEBUG("calculated bandwidth=%uk\n", bw);
+ 
++		/*
++		 * Userspace plans its layers against max_bw_high too, but its
++		 * estimate can be up to 3% lower than this one. A refused frame
++		 * is replaced by an empty one: the panel flashes black. Accept
++		 * 5% more here; userspace still gets the lower limit.
++		 */
+ 		threshold = kms->catalog->perf.max_bw_high;
++		threshold += threshold / 20;
+ 
+ 		SDE_DEBUG("final threshold bw limit = %d\n", threshold);
+ 

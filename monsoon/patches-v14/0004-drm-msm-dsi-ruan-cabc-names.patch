@@ -1,0 +1,38 @@
+drm: msm: dsi: Read ruan's CABC commands under the names in its device tree
+
+The BOE and CSOT device trees use the 5.10 names (including the "movice"
+spelling and "-status"), as the stock msm_drm.ko does. With the mi, names the
+four command sets stay empty and DISP_FEATURE_CABC does nothing.
+
+--- a/techpack/display/msm/dsi/dsi_panel.c
++++ b/techpack/display/msm/dsi/dsi_panel.c
+@@ -2732,10 +2732,10 @@
+ 	"qcom,mdss-dsi-dispparam-pen-50hz-command",
+ 	"qcom,mdss-dsi-dispparam-pen-48hz-command",
+ 	"qcom,mdss-dsi-dispparam-pen-30hz-command",
+-	"mi,mdss-dsi-cabcuion-command",
+-	"mi,mdss-dsi-cabcstillon-command",
+-	"mi,mdss-dsi-cabcmovieon-command",
+-	"mi,mdss-dsi-cabcoff-command",
++	"qcom,mdss-dsi-dispparam-cabc-ui-on-command",
++	"qcom,mdss-dsi-dispparam-cabc-still-on-command",
++	"qcom,mdss-dsi-dispparam-cabc-movice-on-command",
++	"qcom,mdss-dsi-dispparam-cabc-off-command",
+ 	"mi,mdss-dsi-disable-insert-black-command",
+ 	"mi,mdss-dsi-insert-black-screen-command",
+ 	"mi,mdss-dsi-esd-on-command",
+@@ -2902,10 +2902,10 @@
+ 	"qcom,mdss-dsi-dispparam-pen-50hz-command-state",
+ 	"qcom,mdss-dsi-dispparam-pen-48hz-command-state",
+ 	"qcom,mdss-dsi-dispparam-pen-30hz-command-state",
+-	"mi,mdss-dsi-cabcuion-command-state",
+-	"mi,mdss-dsi-cabcstillon-command-state",
+-	"mi,mdss-dsi-cabcmovieon-command-state",
+-	"mi,mdss-dsi-cabcoff-command-state",
++	"qcom,mdss-dsi-dispparam-cabc-ui-on-command-status",
++	"qcom,mdss-dsi-dispparam-cabc-still-on-command-status",
++	"qcom,mdss-dsi-dispparam-cabc-movice-on-command-status",
++	"qcom,mdss-dsi-dispparam-cabc-off-command-status",
+ 	"mi,mdss-dsi-disable-insert-black-command-state",
+ 	"mi,mdss-dsi-insert-black-screen-command-state",
+ 	"mi,mdss-dsi-esd-on-command-state",

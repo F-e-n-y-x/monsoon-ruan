@@ -1,0 +1,34 @@
+wlan: wma: do not print the packets that wake the host
+
+This build has WLAN_DEBUG off, so the driver's text messages are compiled
+out. Two dumps in wma_wake_event_packet() call qdf_trace_hex_dump()
+directly and escape that: every data packet that wakes the tablet from
+Wi-Fi sleep is still written to the kernel log, 16 bytes a line, without
+even the message that says what it is. The log of 7.5 hours of v9 holds
+over 1400 such dumps (more than 9000 lines). It costs time in softirq,
+pushes useful messages out and puts packet contents into the log.
+
+Use the QDF_TRACE_HEX_DUMP() macro, which follows WLAN_DEBUG like the
+messages next to it. Wake handling itself does not change.
+
+---
+--- a/techpack/wlan/qcacld-3.0/core/wma/src/wma_features.c
++++ b/techpack/wlan/qcacld-3.0/core/wma/src/wma_features.c
+@@ -2736,7 +2736,7 @@
+ 	case WOW_REASON_DELAYED_WAKEUP_HOST_CFG_TIMER_ELAPSED:
+ 	case WOW_REASON_DELAYED_WAKEUP_DATA_STORE_LIST_FULL:
+ 		wma_info("Wake event packet:");
+-		qdf_trace_hex_dump(QDF_MODULE_ID_WMA, QDF_TRACE_LEVEL_INFO,
++		QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_WMA, QDF_TRACE_LEVEL_INFO,
+ 				   packet, packet_len);
+ 
+ 		vdev = &wma->interfaces[wake_info->vdev_id];
+@@ -2752,7 +2752,7 @@
+ 		 */
+ 		wma_info("PF occurs during suspend: packet_len %u",
+ 			 packet_len);
+-		qdf_trace_hex_dump(QDF_MODULE_ID_WMA, QDF_TRACE_LEVEL_INFO,
++		QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_WMA, QDF_TRACE_LEVEL_INFO,
+ 				   packet, packet_len);
+ 		break;
+ 

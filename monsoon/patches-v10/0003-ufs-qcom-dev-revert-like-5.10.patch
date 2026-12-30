@@ -1,0 +1,29 @@
+ufs: qcom: read qcom,ufs-dev-revert the way the 5.10 driver does
+
+The 6.6 driver inverted the default meaning of the UFS type fuse, but this
+tablet boots with the vendor device tree made for 5.10. A UFS 2.2 chip
+(specification_version 0x0220) was taken for 3.x and got the G4 PHY
+calibration; stock 5.10 logs "2.x, phy_submode = 0" and uses the non-G4 one.
+The calibration tables are the same in both kernels. The parent supply choice
+that also uses this value is not in this device tree.
+
+---
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -3908,10 +3908,14 @@
+ 	 * data = 0 : UFS 2.x
+ 	 * data = 1 : UFS 3.x
+ 	 */
++	/*
++	 * ruan: the vendor device tree is written for the 5.10 driver, where the
++	 * default is 0 = UFS 3.x, 1 = UFS 2.x and the flag swaps that.
++	 */
+ 	if (of_property_read_bool(np, "qcom,ufs-dev-revert"))
+-		host->host_pwr_cap.phy_submode = !(*data);
++		host->host_pwr_cap.phy_submode = !!(*data);
+ 	else
+-		host->host_pwr_cap.phy_submode = *data;
++		host->host_pwr_cap.phy_submode = !(*data);
+ 
+ 	host->ufs_gen_type = host->host_pwr_cap.phy_submode;
+ 

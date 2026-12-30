@@ -1,0 +1,22 @@
+arm64: dts: ruan: Use the stock ramoops layout
+
+Record 0x40000, console 0x80000, pmsg 0x100000, write-combined, as in the stock
+ramoops@80D00000 node. Cached mapping (mem-type 2) could lose the last lines, as
+nothing cleans the cache on a crash. Needs CONFIG_QCOM_DYNAMIC_RAMOOPS=y.
+
+--- a/arch/arm64/boot/dts/ruan/parrot.dtsi
++++ b/arch/arm64/boot/dts/ruan/parrot.dtsi
+@@ -2631,8 +2631,11 @@
+ 	qcom_ramoops {
+ 		compatible = "qcom,ramoops";
+ 		memory-region = <&ramoops_mem>;
+-		pmsg-size = <0x200000>;
+-		mem-type = <2>;
++		/* sizes and write-combined mapping as in the stock ramoops node */
++		record-size = <0x40000>;
++		console-size = <0x80000>;
++		pmsg-size = <0x100000>;
++		mem-type = <0>;
+ 	};
+ 
+ 	logbuf: qcom,logbuf-vendor-hooks {

@@ -1,0 +1,73 @@
+thermal: bcl_pmic5: Register a "vbat" zone when the device tree has none
+
+The stock 5.10 bcl_pmic5.ko calls thermal_zone_device_register("vbat") in its
+probe. The 6.6 driver only registers zones that the device tree describes, and
+ruan's stock overlay has none for the battery voltage. The vendor thermal HAL
+lists "vbat" as a sensor and answers "ThermalHAL not initialized properly".
+
+Register it without trips, in mV as before, only for the PMIC that has a battery
+current zone (pm7250b), and remove it through devm.
+
+--- a/drivers/thermal/qcom/qti_bcl_pmic5.c
++++ b/drivers/thermal/qcom/qti_bcl_pmic5.c
+@@ -945,6 +945,52 @@
+ 	}
+ }
+ 
++static void bcl_vbat_unregister(void *data)
++{
++	thermal_zone_device_unregister(data);
++}
++
++/*
++ * The 5.10 driver registered a zone "vbat" (battery voltage in mV) itself when
++ * the device tree had none, and the vendor thermal HAL refuses to start without
++ * it. Only the PMIC that also measures the battery current gets one, so there is
++ * a single "vbat" even if another PMIC's BCL has an ADC. The zone has no trips:
++ * it can only be read, the BCL thresholds stay as the boot loader set them.
++ */
++static void bcl_vbat_register_tripless(struct platform_device *pdev,
++					struct bcl_device *bcl_perph)
++{
++	static const struct thermal_zone_params vbat_tzp = {
++		.governor_name = "step_wise",
++		.no_hwmon = true,
++	};
++	struct bcl_peripheral_data *vbat = &bcl_perph->param[BCL_VBAT_LVL0];
++	struct thermal_zone_device *tz;
++
++	/* get_temp is only set if bcl_vbat_init() found a usable ADC */
++	if (vbat->tz_dev || !vbat->ops.get_temp ||
++	    !bcl_perph->param[BCL_IBAT_LVL0].tz_dev)
++		return;
++
++	tz = thermal_tripless_zone_device_register("vbat", vbat, &vbat->ops,
++						   &vbat_tzp);
++	if (IS_ERR(tz)) {
++		dev_err(&pdev->dev, "vbat zone register failed. err:%ld\n",
++				PTR_ERR(tz));
++		return;
++	}
++
++	if (devm_add_action_or_reset(&pdev->dev, bcl_vbat_unregister, tz))
++		return;
++
++	if (thermal_zone_device_enable(tz)) {
++		devm_release_action(&pdev->dev, bcl_vbat_unregister, tz);
++		return;
++	}
++
++	vbat->tz_dev = tz;
++}
++
+ static void bcl_probe_vbat(struct platform_device *pdev,
+ 					struct bcl_device *bcl_perph)
+ {
+@@ -1185,6 +1231,7 @@
+ 	case BCL_MON_DEFAULT:
+ 		bcl_probe_vbat(pdev, bcl_perph);
+ 		bcl_probe_ibat(pdev, bcl_perph);
++		bcl_vbat_register_tripless(pdev, bcl_perph);
+ 		break;
+ 	case BCL_MON_VBAT_ONLY:
+ 		bcl_probe_vbat(pdev, bcl_perph);

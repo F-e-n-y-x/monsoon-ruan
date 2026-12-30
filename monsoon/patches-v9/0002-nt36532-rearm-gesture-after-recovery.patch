@@ -1,0 +1,85 @@
+diff -urN a/drivers/input/touchscreen/nt36532_spi/nt36xxx.c b/drivers/input/touchscreen/nt36532_spi/nt36xxx.c
+--- a/drivers/input/touchscreen/nt36532_spi/nt36xxx.c	2026-12-26 06:30:46.254911554 +0530
++++ b/drivers/input/touchscreen/nt36532_spi/nt36xxx.c	2026-12-26 06:30:46.329495239 +0530
+@@ -1743,6 +1743,29 @@
+ }
+ #endif // #if CHECK_PEN_DATA_CHECKSUM
+ 
++#if WAKEUP_GESTURE
++/* Caller holds ts->lock */
++static void nvt_enter_gesture_mode(void)
++{
++	uint8_t buf[4] = {0};
++	uint8_t enable = ts->gesture_pen & 0x02;
++
++	msleep(35);
++	buf[0] = EVENT_MAP_HOST_CMD;
++	buf[1] = 0x7B;
++	buf[2] = !!enable;
++	CTP_SPI_WRITE(ts->client, buf, 3);
++	NVT_LOG("Gesture pen on, %s pen shorthand gesture, %s pen gesture\n",
++			enable ? "Enable" : "Disable", (ts->gesture_pen & 0x02) ? "Enable" : "Disable");
++	msleep(20);
++	//---write command to enter "wakeup gesture mode"---
++	buf[0] = EVENT_MAP_HOST_CMD;
++	buf[1] = 0x13;
++	if (CTP_SPI_WRITE(ts->client, buf, 2) < 0)
++		NVT_ERR("gesture mode command failed\n");
++}
++#endif
++
+ #if NVT_TOUCH_WDT_RECOVERY
+ static uint8_t recovery_cnt = 0;
+ static uint8_t nvt_wdt_fw_recovery(uint8_t *point_data)
+@@ -1987,8 +2010,20 @@
+ 			nvt_clear_aci_error_flag();
+ 		}
+ 		nvt_read_fw_history_all();
+-		nvt_update_firmware(nvt_tp_fw_name);
++#if WAKEUP_GESTURE
++		if (bTouchIsAwake == 0)
++			pm_wakeup_event(&ts->client->dev, 2000);
++#endif
++		ret = nvt_update_firmware(nvt_tp_fw_name);
+ 		nvt_read_fw_history_all();
++#if WAKEUP_GESTURE
++		/* ruan: fresh firmware starts in normal mode; arm the gesture again */
++		if (bTouchIsAwake == 0 && !ret &&
++		    (ts->is_gesture_mode || ts->gesture_pen)) {
++			nvt_check_fw_reset_state(RESET_STATE_REK);
++			nvt_enter_gesture_mode();
++		}
++#endif
+ 		goto XFER_ERROR;
+ 	}
+ #endif /* #if NVT_TOUCH_WDT_RECOVERY */
+@@ -4162,7 +4197,6 @@
+ static int32_t nvt_ts_suspend(struct device *dev)
+ {
+ 	uint8_t buf[4] = {0};
+-	uint8_t enable = 0;
+ #if MT_PROTOCOL_B
+ 	uint32_t i = 0;
+ #endif
+@@ -4200,20 +4234,7 @@
+ 
+ #if WAKEUP_GESTURE
+ 	if (ts->is_gesture_mode || ts->gesture_pen) {
+-		msleep(35);
+-		enable = ts->gesture_pen & 0x02;
+-		memset(buf, 0, sizeof(buf));
+-		buf[0] = EVENT_MAP_HOST_CMD;
+-		buf[1] = 0x7B;
+-		buf[2] = !!enable;
+-		CTP_SPI_WRITE(ts->client, buf, 3);
+-		NVT_LOG("Gesture pen on, %s pen shorthand gesture, %s pen gesture\n",
+-				enable ? "Enable" : "Disable", (ts->gesture_pen & 0x02) ? "Enable" : "Disable");
+-		msleep(20);
+-		//---write command to enter "wakeup gesture mode"---
+-		buf[0] = EVENT_MAP_HOST_CMD;
+-		buf[1] = 0x13;
+-		CTP_SPI_WRITE(ts->client, buf, 2);
++		nvt_enter_gesture_mode();
+ 		if (!nvt_irq_wake)
+ 			nvt_irq_wake = !enable_irq_wake(ts->client->irq);
+ 		NVT_LOG("Enabled touch wakeup gesture\n");

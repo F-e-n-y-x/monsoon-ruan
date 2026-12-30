@@ -1,0 +1,32 @@
+diff -urN a/drivers/input/touchscreen/nt36532_spi/nt36xxx.c b/drivers/input/touchscreen/nt36532_spi/nt36xxx.c
+--- a/drivers/input/touchscreen/nt36532_spi/nt36xxx.c	2026-12-26 06:30:46.168386774 +0530
++++ b/drivers/input/touchscreen/nt36532_spi/nt36xxx.c	2026-12-26 06:30:46.248022438 +0530
+@@ -4333,7 +4333,8 @@
+ 
+ #if WAKEUP_GESTURE
+ 	if (ts->delay_gesture) {
+-		lct_nvt_tp_gesture_callback(!ts->is_gesture_mode);
++		/* ruan: apply what was asked for; toggling turned an "on" into "off" */
++		lct_nvt_tp_gesture_callback(ts->delay_gesture_on);
+ 		ts->delay_gesture = false;
+ 	}
+ #endif
+@@ -4395,6 +4396,7 @@
+ int lct_nvt_tp_gesture_callback(bool flag)
+ {
+ 	if (!bTouchIsAwake) {
++		ts->delay_gesture_on = flag;
+ 		ts->delay_gesture = true;
+ 		NVT_LOG("The gesture mode will be %s the next time you wakes up.\n", flag?"enabled":"disbaled");
+ 		return 0;
+diff -urN a/drivers/input/touchscreen/nt36532_spi/nt36xxx.h b/drivers/input/touchscreen/nt36532_spi/nt36xxx.h
+--- a/drivers/input/touchscreen/nt36532_spi/nt36xxx.h	2026-12-26 06:30:46.168478384 +0530
++++ b/drivers/input/touchscreen/nt36532_spi/nt36xxx.h	2026-12-26 06:30:46.244238816 +0530
+@@ -298,6 +298,7 @@
+ 
+ #if WAKEUP_GESTURE
+ 	bool delay_gesture;
++	bool delay_gesture_on;
+ 	bool is_gesture_mode;
+ #endif
+ 	int gesture_pen;

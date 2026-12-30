@@ -1,0 +1,90 @@
+sched/walt: do not change the scheduler on a read, never use missing AMU counters
+
+Reading /proc/sys/walt/sys_miui_power_enhance panicked v9 ("Undefined
+instruction" in android_vh_scheduler_tick+0x164, 26 Dec 2026). The Xiaomi
+handler applied its SM8750 settings on reads too, which switched on the
+IPC based frequency path for the big cluster. The next tick there read
+AMEVCNTR00_EL0, a register SM7435 cores do not have. Writing
+walt/cluster*/ipc_freq_levels reaches the same code.
+
+- The tick only takes the IPC path on a CPU with an AMU.
+- Writes that would enable that path return -EOPNOTSUPP without one.
+- sys_miui_power_enhance, sched_idle_enough, sched_cluster_util_thres_pct
+  and the load_sync_settings nodes act on writes only. Reading the middle
+  two reset the per-cluster values to the common one.
+
+No change in normal running: the IPC path is off by default on this SoC.
+
+---
+--- a/kernel/sched/walt/sysctl.c
++++ b/kernel/sched/walt/sysctl.c
+@@ -851,7 +851,7 @@
+ 	mutex_lock(&idle_enough_mutex);
+ 
+ 	ret = proc_douintvec_minmax(table, write, buffer, lenp, ppos);
+-	if (ret)
++	if (ret || !write)
+ 		goto unlock_mutex;
+ 
+ 	/* update all per-cluster entries to match what was written */
+@@ -912,7 +912,7 @@
+ 	mutex_lock(&util_thres_mutex);
+ 
+ 	ret = proc_douintvec_minmax(table, write, buffer, lenp, ppos);
+-	if (ret)
++	if (ret || !write)
+ 		goto unlock_mutex;
+ 
+ 	/* update all per-cluster entries to match what was written */
+@@ -976,7 +976,7 @@
+ 	mutex_lock(&load_sync_mutex);
+ 
+ 	ret = proc_dointvec(table, write, buffer, lenp, ppos);
+-	if (ret)
++	if (ret || !write)
+ 		goto unlock_mutex;
+ 
+ 	if (data == &sysctl_cluster01_load_sync[0]) {
+@@ -1048,8 +1048,17 @@
+ {
+ 	int ret;
+ 	struct walt_sched_cluster *cluster;
++
++	/*
++	 * The levels below are for the SM8750 and need the CPUs' activity
++	 * monitors. Without those the next tick would read missing registers.
++	 */
++	if (write && !cpu_has_amu_feat(cpumask_first(cpu_possible_mask)))
++		return -EOPNOTSUPP;
++
+ 	ret = proc_douintvec_minmax(table, write, buffer, lenp, ppos);
+-	if (ret)
++	/* Looking at the value must not change the scheduler */
++	if (ret || !write)
+ 		goto unlock_mutex;
+ 
+ 	if(miui_power_enhance_feat(MIUI_POWER_ENHANCE_TRAILBLAZER))
+--- a/kernel/sched/walt/smart_freq.c
++++ b/kernel/sched/walt/smart_freq.c
+@@ -183,6 +183,10 @@
+ 	if (!smart_freq_init_done)
+ 		return -EINVAL;
+ 
++	/* IPC comes from the activity monitors; not every CPU has them */
++	if (write && !cpu_has_amu_feat(cpumask_first(cpu_possible_mask)))
++		return -EOPNOTSUPP;
++
+ 	mutex_lock(&freq_reason_mutex);
+ 
+ 	if (!write) {
+--- a/kernel/sched/walt/walt.c
++++ b/kernel/sched/walt/walt.c
+@@ -5270,7 +5270,7 @@
+ 	/* IPC based smart FMAX */
+ 	cluster = cpu_cluster(cpu);
+ 	smart_freq_info = cluster->smart_freq_info;
+-	if (smart_freq_init_done &&
++	if (smart_freq_init_done && cpu_has_amu_feat(cpu) &&
+ 		smart_freq_info->smart_freq_ipc_participation_mask & IPC_PARTICIPATION) {
+ 		last_ipc_level = per_cpu(ipc_level, cpu);
+ 		last_deactivate_ns = per_cpu(ipc_deactivate_ns, cpu);

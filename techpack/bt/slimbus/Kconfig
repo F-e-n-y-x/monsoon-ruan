@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config BTFM_SLIM
+	bool "Qualcomm Bluetooth/FM SLIMbus codec"
+	depends on ARCH_PARROT && SLIMBUS && SND_SOC
+	help
+	  ASoC codec for the SLIMbus port between the ADSP and Qualcomm
+	  Bluetooth chips (WCN6750 on ruan). Bluetooth headset calls and
+	  A2DP offload use it: the sound card gets SLIM-DEV1-RX-7, TX-7 and
+	  TX-8. The card registers without the chip too.

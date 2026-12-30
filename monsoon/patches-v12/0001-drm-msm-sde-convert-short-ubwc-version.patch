@@ -1,0 +1,18 @@
+diff --git a/techpack/display/msm/sde/sde_hw_catalog.c b/techpack/display/msm/sde/sde_hw_catalog.c
+index 019727d7e..41d2090fc 100644
+--- a/techpack/display/msm/sde/sde_hw_catalog.c
++++ b/techpack/display/msm/sde/sde_hw_catalog.c
+@@ -4487,6 +4487,13 @@ static void _sde_top_parse_dt_helper(struct sde_mdss_cfg *cfg,
+ 	cfg->ubwc_rev = props->exists[UBWC_VERSION] ?
+ 			PROP_VALUE_ACCESS(props->values,
+ 			UBWC_VERSION, 0) : DEFAULT_SDE_UBWC_NONE;
++	/*
++	 * Older device trees (parrot) give the short form, e.g. 0x400 for 4.0.
++	 * Unconverted it matches no version, UBWC_STATIC_CTRL is never written
++	 * and solid colour UBWC blocks are shown black.
++	 */
++	if (cfg->ubwc_rev && !SDE_HW_MAJOR_MINOR(cfg->ubwc_rev))
++		cfg->ubwc_rev = SDE_HW_UBWC_VER(cfg->ubwc_rev);
+ 
+ 	cfg->mdp[0].highest_bank_bit = DEFAULT_SDE_HIGHEST_BANK_BIT;
+ 

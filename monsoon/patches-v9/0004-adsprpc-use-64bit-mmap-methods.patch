@@ -1,0 +1,18 @@
+--- a/drivers/char/adsprpc.c	2026-12-26 07:30:18.804931959 +0530
++++ b/drivers/char/adsprpc.c	2026-12-26 07:30:18.877817002 +0530
+@@ -8146,7 +8146,14 @@
+ 	VERIFY(err, !IS_ERR(me->class));
+ 	if (err)
+ 		goto class_create_bail;
+-	me->compat = (fops.compat_ioctl == NULL) ? 0 : 1;
++	/*
++	 * This selects the DSP's 64-bit mmap/munmap methods (4 and 5), whose
++	 * argument layout matches our 64-bit structs. It used to follow
++	 * fops.compat_ioctl, which the 6.6 port dropped, so the DSP parsed the
++	 * structs with the 32-bit layout, read a page count of 0 and refused
++	 * every heap growth with AEE_EBADPARM (0x8000040e).
++	 */
++	me->compat = IS_ENABLED(CONFIG_64BIT);
+ 
+ 	/*
+ 	 * Create devices and register with sysfs
