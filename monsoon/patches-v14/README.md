@@ -1,8 +1,10 @@
-# Monsoon v14: BUILT, NOT PACKED, NOT INSTALLED, NOT TESTED ON THE TABLET
+# Monsoon v14
+
+Installed on 2026-12-27, and the kernel in One UI 9 Public Release 1. The test column is the plan written before the install.
 
 v13 plus five small fixes. Apply with -p1 on the v13 tree, in order.
 Config: v13 `.config` plus `CONFIG_QCOM_DYNAMIC_RAMOOPS=y`, `CONFIG_LOCALVERSION="-Monsoon-v14"`.
-Build: `/DATA/tower/ruan-k66/bt-v13/kb-bt-v13.sh Image ruan/ruan.dtb` (bt-v13/src -> bt-v13/out, log bt-v13/build-v14.log).
+Build: `monsoon/kb-bt-v13.sh Image ruan/ruan.dtb`.
 Image and ruan.dtb belong together. The v13 Image, dtb, config and original files are in `bt-v13/v14-base/`.
 
 | Patch | Why | Source | Test after an approved install | Undo |

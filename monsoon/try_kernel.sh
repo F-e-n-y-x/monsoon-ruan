@@ -2,7 +2,8 @@
 # Flash a test kernel to slot a, watch it, and put the original boot files back once FASTBOOT shows up after a failure.
 # Usage: try_kernel.sh <dir with boot66.img vendor_boot66.img> <dir with original boot_a.img vendor_boot_a.img> <log dir>
 set -uo pipefail
-export PATH=/DATA/blue/toolchains/android-sdk/platform-tools:$PATH
+# adb and fastboot must be in PATH.
+HERE=$(cd "$(dirname "$0")" && pwd)
 : "${ANDROID_SERIAL:?set it to the tablet, a phone may be connected too}"
 F=$1 B=$2 O=$3; mkdir -p "$O"
 log(){ echo "$(date +%T) $*" | tee -a "$O/timeline.txt"; }
@@ -30,7 +31,7 @@ for i in $(seq 1 1200); do
     for p in boot vendor_boot; do pull "$O/$p.sha" 64 "sha256sum /dev/block/by-name/${p}_a"; [[ $(cut -c1-64 "$O/$p.sha") == $(sha256sum "$B/${p}_a.img" | cut -c1-64) ]] && log "$p matches backup" || log "$p DIFFERS from backup"; done
     pull "$O/rawdump-128m.img" 134217728 "dd if=/dev/block/by-name/rawdump bs=1M count=128 2>/dev/null"
     pull "$O/logfs.img" 8388608 "cat /dev/block/by-name/logfs"; pull "$O/pstore.tar" 512 "cd /sys/fs/pstore && tar c ."
-    uv run -q python -I /DATA/tower/ruan-k66/oneui-166/ruan/minidump_kmsg.py "$O/rawdump-128m.img" > "$O/kmsg.txt" 2>&1; log "kernel log: $(wc -l < "$O/kmsg.txt") lines"; exit 2
+    uv run -q python -I "$HERE/../ruan/minidump_kmsg.py" "$O/rawdump-128m.img" > "$O/kmsg.txt" 2>&1; log "kernel log: $(wc -l < "$O/kmsg.txt") lines"; exit 2
   fi; sleep 1
 done
 log "gave up waiting"; exit 3

@@ -1,4 +1,6 @@
-# Monsoon v13 (Bluetooth call audio port): NOT INSTALLED, NOT TESTED ON THE TABLET
+# Monsoon v13: Bluetooth call audio
+
+Installed on 2026-12-27. Calls through Bluetooth headphones confirmed on the tablet. The test list below is the plan written before that.
 
 Adds the SLIMbus codec between the audio DSP and the WCN6750, so the sound card gets
 `SLIM-DEV1-RX-7`, `SLIM-DEV1-TX-7` and `SLIM-DEV1-TX-8` (appended as PCM 31-33, 0-30 unchanged).
@@ -30,7 +32,7 @@ AGM makes those controls from the names in /proc/asound/pcm.
 3. `0003` device tree: ngd child, Bluetooth slave, `qcom,wcn-btfm`.
 
 Config: v12 `.config` plus `CONFIG_BTFM_SLIM=y`, `CONFIG_LOCALVERSION="-Monsoon-v13-bt"`.
-Build: `/DATA/tower/ruan-k66/bt-v13/kb-bt-v13.sh Image ruan/ruan.dtb` (source bt-v13/src, output bt-v13/out).
+Build: `monsoon/kb-bt-v13.sh Image ruan/ruan.dtb`.
 Image and ruan.dtb belong together: install both.
 
 ## Tests after an approved install
